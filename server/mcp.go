@@ -50,6 +50,7 @@ func newMCPHandler(service *Service) http.Handler {
 		mcp.WithDescription("Send a structured IOA message to a space. Use refs.messages and refs.nodes to target context or recipients."),
 		mcp.WithString("space_id", mcp.Required(), mcp.Description("IOA space id")),
 		mcp.WithObject("content", mcp.Required(), mcp.Description("Structured message content")),
+		mcp.WithString("visibility", mcp.Description("Message visibility: public (default) or private (requires exactly one refs.nodes recipient)")),
 		mcp.WithObject("refs", mcp.Description("Optional references: {\"messages\": [\"msg-id\"], \"nodes\": [\"node-id\"]}")),
 		mcp.WithObject("meta", mcp.Description("Optional metadata for the message (e.g. kind, labels, ttl). Not part of content; used for routing, filtering, and lifecycle.")),
 		mcp.WithObject("content_schema", mcp.Description("Optional JSON Schema to set on the thread. Attaches to the thread's root message.")),
@@ -108,6 +109,11 @@ func (b *mcpBridge) handleSend(ctx context.Context, request mcp.CallToolRequest)
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	args := request.GetArguments()
+	rawVisibility, supplied := args["visibility"]
+	visibility, ok := rawVisibility.(string)
+	if supplied && (!ok || (visibility != "public" && visibility != "private")) {
+		return mcp.NewToolResultError("visibility must be public or private; message was not sent"), nil
+	}
 	content, ok := args["content"].(map[string]interface{})
 	if !ok || content == nil {
 		return mcp.NewToolResultError("content is required and must be a JSON object"), nil
@@ -132,6 +138,7 @@ func (b *mcpBridge) handleSend(ctx context.Context, request mcp.CallToolRequest)
 	}
 	message, err := b.service.SendMessage(ctx, spaceID, nodeID, protocols.SendMessage{
 		Content:       content,
+		Visibility:    protocols.Visibility(visibility),
 		Refs:          refs,
 		Meta:          meta,
 		ContentSchema: contentSchema,

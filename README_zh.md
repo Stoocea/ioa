@@ -16,6 +16,29 @@
   <a href="README.md">English</a> | <a href="docs/cli_zh.md">CLI 参考</a> | <a href="docs/extension_zh.md">扩展指南</a> | <a href="docs/design_zh.md">设计理念</a>
 </p>
 
+## OMV 配套版本与升级
+
+此 fork 的 `main` 包含 OMV 使用的 Space 活跃计时、只读 `usage` 查询及私有消息扩展。使用 OMV 时应从 `https://github.com/Stoocea/ioa.git` 获取源码；上游发布的二进制不一定包含这些扩展。
+
+已有克隆先用 `git remote -v` 核对来源，再执行 `git switch main` 和 `git pull --ff-only origin main`；存在未提交改动时先妥善合并，不要强制重置。首次使用可执行：
+
+```bash
+git clone https://github.com/Stoocea/ioa.git
+cd ioa
+go build -trimpath -o ./bin/ioa ./cmd/ioa
+```
+
+需要 Go 1.24 或更新版本。Windows 将输出路径改为 `./bin/ioa.exe`。Go 模块路径仍为 `github.com/chainreactors/ioa`，请在此 fork 的源码目录构建；`go install github.com/chainreactors/ioa/cmd/ioa@latest` 获取的是上游版本。
+
+仅 `git pull` 不会更新正在运行的程序。宿主机部署需重新编译，并在启动 OMV 前将 `OMV_IOA_BINARY` 指向新二进制的绝对路径；单容器和离线包需将该源码作为 IOA 构建输入重新打包，再在任务允许中断时升级。不要替换正在执行任务的程序或删除任务数据库。若使用仍固定旧上游版本的 OMV 构建脚本，也需调整其实际 IOA 输入；仅更新本目录不会改变那些脚本下载的版本。
+
+兼容性变化：
+
+- 数据库启动迁移新增 `space_usage_intervals`、`space_usage_leases` 和 `private_messages`，保留原消息；没有记录的历史活跃时间不会补算。升级前保留完整数据库备份（运行中需使用 SQLite 备份方式，不能只复制主文件忽略 WAL）。
+- 私有消息须设置 `visibility: "private"`，指定恰好一个 `refs.nodes` 接收者，不得引用共享消息；双方须属于同一 Space。消息只进入接收者 inbox/SSE，不进入共享图。相同发送者的 `operation_id` 可原样重试，内容冲突返回 409。
+- Bearer Token 与显式 `X-Node-ID` 必须一致；inbox/SSE 只允许访问自己的节点，否则返回 403。自定义调用方需使用对应节点的身份。
+- 自定义 `server.Store` 实现需要补充 `AppendPrivateMessage` 和 `GetPrivateMessages`；内置 SQLite Store 已实现。
+
 ## 设计
 
 IOA 基于一个洞察：**AI Agent 能理解语义，因此协议不应预定义语义。**
@@ -104,6 +127,15 @@ ioa send --space <id> --content '{"text":"hello"}'
 ioa read --space <id> --all
 ioa read --space <id> --listen                       # SSE 实时流
 ```
+
+### 核对本地 Space 活跃时长
+
+```bash
+ioa --db ./ioa.db usage <space-id>
+ioa --db ./ioa.db --json usage --at 2026-11-30T12:00:00+08:00 <space-id> <message-id>
+```
+
+第一条统计该 Space 所有已记录时段的并集。指定消息后，统计从消息创建时刻开始；省略 `--at` 时截止到当前时间。JSON 中的 `active_ms` 单位为毫秒。查询以只读方式打开本地数据库。旧库缺少计时表时会报告历史不可用。
 
 ## 配合 Claude Code 使用
 

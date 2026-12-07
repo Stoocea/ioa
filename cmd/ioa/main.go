@@ -46,6 +46,7 @@ type options struct {
 	Messages messagesCmd `command:"messages" description:"List start messages in a space"`
 	Context  contextCmd  `command:"context" description:"View message thread/context"`
 	Nodes    nodesCmd    `command:"nodes" description:"List nodes"`
+	Usage    usageCmd    `command:"usage" description:"Read active time from a local IOA database"`
 }
 
 type initCmd struct {
@@ -65,6 +66,14 @@ type serveCmd struct {
 }
 
 type spacesCmd struct{}
+
+type usageCmd struct {
+	At string `long:"at" description:"Report time (RFC3339, defaults to now)"`
+	Positional struct {
+		SpaceID   string `positional-arg-name:"space-id" required:"yes"`
+		MessageID string `positional-arg-name:"message-id"`
+	} `positional-args:"yes"`
+}
 
 type messagesCmd struct {
 	Positional struct {
@@ -129,6 +138,7 @@ Server commands:
   messages <space>     List start messages in a space
   context <space> <message-id>   View message thread
   nodes [space]        List nodes (optionally scoped to a space)
+  usage <space-id> [message-id]  Read active time from the local --db file
 
 Examples:
   ioa serve --url http://127.0.0.1:8765 --db ./ioa.db
@@ -179,6 +189,8 @@ Examples:
 		err = runCtx(opts)
 	case "nodes":
 		err = runNodes(opts)
+	case "usage":
+		err = runUsage(opts)
 	// Client commands
 	case "register":
 		var c *client.Client
@@ -340,6 +352,31 @@ func runSpaces(opts options) error {
 		fmt.Fprintf(w, "%s\t%s\t%d\t%d\n", s.ID, s.Name, len(s.Nodes), s.MessageCount)
 	}
 	return w.Flush()
+}
+
+func runUsage(opts options) error {
+	cmd := opts.Usage
+	var at time.Time
+	if cmd.At != "" {
+		var err error
+		at, err = time.Parse(time.RFC3339Nano, cmd.At)
+		if err != nil || at.IsZero() {
+			return fmt.Errorf("--at requires a valid RFC3339 report time")
+		}
+	}
+	report, err := server.ReadUsageReport(context.Background(), opts.DB, cmd.Positional.SpaceID, cmd.Positional.MessageID, at)
+	if err != nil {
+		return err
+	}
+	if opts.JSON {
+		return writeJSON(report)
+	}
+	fmt.Printf("Space %s\n", report.SpaceID)
+	if report.CreatedAt != nil {
+		fmt.Printf("Message %s (created %s)\n", report.MessageID, report.CreatedAt.Format(time.RFC3339Nano))
+	}
+	fmt.Printf("Active time %s (as of %s)\n", time.Duration(report.ActiveMS)*time.Millisecond, report.AsOf.Format(time.RFC3339Nano))
+	return nil
 }
 
 func runMessages(opts options) error {

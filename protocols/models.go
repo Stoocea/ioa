@@ -1,6 +1,10 @@
 package protocols
 
-import "strings"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 type Ref struct {
 	Messages []string `json:"messages"`
@@ -39,6 +43,7 @@ type Message struct {
 	Refs          Ref            `json:"refs"`
 	Meta          map[string]any `json:"meta,omitempty"`
 	ContentSchema map[string]any `json:"content_schema,omitempty"`
+	Visibility    string         `json:"visibility,omitempty"`
 }
 
 type SendMessage struct {
@@ -47,6 +52,18 @@ type SendMessage struct {
 	Refs          *Ref           `json:"refs,omitempty"`
 	Meta          map[string]any `json:"meta,omitempty"`
 	ContentSchema map[string]any `json:"content_schema,omitempty"`
+	Visibility    Visibility     `json:"visibility,omitempty"`
+}
+
+type Visibility string
+
+func (v *Visibility) UnmarshalJSON(data []byte) error {
+	var value *string
+	if err := json.Unmarshal(data, &value); err != nil || value == nil {
+		return fmt.Errorf("visibility must be a string")
+	}
+	*v = Visibility(*value)
+	return nil
 }
 
 type ReadOptions struct {

@@ -134,13 +134,16 @@ func (h *Handler) serveNodes(w http.ResponseWriter, r *http.Request, segments []
 		return
 	}
 
-	if len(segments) == 3 && segments[2] == "inbox" && r.Method == http.MethodGet {
-		h.getInbox(w, r, segments[1])
-		return
-	}
-
-	if len(segments) == 3 && segments[2] == "sse" && r.Method == http.MethodGet {
-		h.sseNode(w, r, segments[1])
+	if len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "sse") && r.Method == http.MethodGet {
+		if r.Header.Get("X-Node-ID") != segments[1] {
+			writeError(w, http.StatusForbidden, "node inbox and event stream require the owner's identity")
+			return
+		}
+		if segments[2] == "inbox" {
+			h.getInbox(w, r, segments[1])
+		} else {
+			h.sseNode(w, r, segments[1])
+		}
 		return
 	}
 
@@ -288,7 +291,7 @@ func (h *Handler) getNode(w http.ResponseWriter, r *http.Request, nodeID string)
 // getInbox returns cross-space messages addressed to a node.
 //
 //	@Summary		Get node inbox
-//	@Description	Return messages from all joined spaces that reference the specified node
+//	@Description	Return messages from joined spaces for the authenticated node's own inbox
 //	@Tags			nodes
 //	@Produce		json
 //	@Param			nodeID	path		string				true	"Node ID"
@@ -299,6 +302,7 @@ func (h *Handler) getNode(w http.ResponseWriter, r *http.Request, nodeID string)
 //	@Failure		422		{object}	protocols.ErrorResponse	"Invalid query parameters"
 //	@Failure		500		{object}	protocols.ErrorResponse	"Internal server error"
 //	@Router			/nodes/{nodeID}/inbox [get]
+//	@Failure		403		{object}	protocols.ErrorResponse	"Another node's inbox was requested"
 func (h *Handler) getInbox(w http.ResponseWriter, r *http.Request, nodeID string) {
 	opts, ok := readOptionsFromRequest(w, r)
 	if !ok {
@@ -315,7 +319,7 @@ func (h *Handler) getInbox(w http.ResponseWriter, r *http.Request, nodeID string
 // sseNode subscribes to real-time messages addressed to a node via Server-Sent Events.
 //
 //	@Summary		Subscribe to node events
-//	@Description	Open a Server-Sent Events stream for messages addressed to the specified node across all spaces
+//	@Description	Open the authenticated node's own Server-Sent Events stream across all spaces
 //	@Tags			events
 //	@Produce		text/event-stream
 //	@Param			nodeID	path	string	true	"Node ID"
@@ -323,6 +327,7 @@ func (h *Handler) getInbox(w http.ResponseWriter, r *http.Request, nodeID string
 //	@Failure		404		{object}	protocols.ErrorResponse	"Node not found"
 //	@Failure		500		{object}	protocols.ErrorResponse	"Streaming not supported"
 //	@Router			/nodes/{nodeID}/sse [get]
+//	@Failure		403		{object}	protocols.ErrorResponse	"Another node's event stream was requested"
 func (h *Handler) sseNode(w http.ResponseWriter, r *http.Request, nodeID string) {
 	if _, err := h.service.GetNode(r.Context(), nodeID); err != nil {
 		writeServiceError(w, err)

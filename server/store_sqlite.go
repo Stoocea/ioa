@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -50,6 +51,7 @@ func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 func (s *SQLiteStore) migrate() error {
 	_, err := s.db.Exec(`
+		PRAGMA busy_timeout=5000;
 		CREATE TABLE IF NOT EXISTS nodes (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -76,6 +78,26 @@ func (s *SQLiteStore) migrate() error {
 			description TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (space_id, node_id)
 		);
+		CREATE TABLE IF NOT EXISTS space_usage_intervals (
+			space_id TEXT NOT NULL,
+			usage_id TEXT NOT NULL,
+			start_ms INTEGER NOT NULL,
+			end_ms INTEGER NOT NULL CHECK (end_ms >= start_ms),
+			PRIMARY KEY (space_id, usage_id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_space_usage_start
+			ON space_usage_intervals(space_id, start_ms, end_ms);
+		CREATE TABLE IF NOT EXISTS space_usage_leases (
+			space_id TEXT NOT NULL,
+			usage_id TEXT NOT NULL,
+			start_ms INTEGER NOT NULL,
+			seen_ms INTEGER NOT NULL,
+			ttl_ms INTEGER NOT NULL CHECK (ttl_ms > 0),
+			closed_ms INTEGER,
+			PRIMARY KEY (space_id, usage_id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_space_usage_leases_start
+			ON space_usage_leases(space_id, start_ms);
 		CREATE TABLE IF NOT EXISTS messages (
 			seq INTEGER PRIMARY KEY AUTOINCREMENT,
 			id TEXT NOT NULL UNIQUE,
@@ -88,6 +110,16 @@ func (s *SQLiteStore) migrate() error {
 			meta_json TEXT,
 			content_schema_json TEXT
 		);
+		CREATE TABLE IF NOT EXISTS private_messages (
+			seq INTEGER PRIMARY KEY AUTOINCREMENT,
+			id TEXT NOT NULL UNIQUE,
+			recipient_id TEXT NOT NULL,
+			sender_id TEXT NOT NULL,
+			operation_id TEXT NOT NULL DEFAULT '',
+			body TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_private_messages_recipient_seq ON private_messages(recipient_id, seq);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_private_messages_operation ON private_messages(sender_id, operation_id) WHERE operation_id != '';
 		CREATE INDEX IF NOT EXISTS idx_messages_space_seq ON messages(space_id, seq);
 		CREATE TABLE IF NOT EXISTS tokens (
 			hash TEXT PRIMARY KEY,
@@ -437,7 +469,70 @@ func (s *SQLiteStore) GetInboxMessages(nodeID, after string, limit int) ([]proto
 			filtered = append(filtered, m)
 		}
 	}
+	private, err := s.GetPrivateMessages(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	allMessages = append(allMessages, private...)
+	filtered = append(filtered, private...)
+	sort.SliceStable(allMessages, func(i, j int) bool { return allMessages[i].CreatedAt < allMessages[j].CreatedAt })
+	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].CreatedAt < filtered[j].CreatedAt })
 	return WindowMessages(filtered, allMessages, after, limit), nil
+}
+
+func (s *SQLiteStore) AppendPrivateMessage(message protocols.Message, recipient string) (protocols.Message, bool, error) {
+	body, err := json.Marshal(message)
+	if err != nil {
+		return protocols.Message{}, false, err
+	}
+	operation, _ := message.Content["operation_id"].(string)
+	result, err := s.db.Exec(`INSERT INTO private_messages(id,recipient_id,sender_id,operation_id,body) VALUES(?,?,?,?,?)
+		ON CONFLICT(sender_id,operation_id) WHERE operation_id != '' DO NOTHING`, message.ID, recipient, message.Sender, operation, string(body))
+	if err != nil {
+		return protocols.Message{}, false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n > 0 {
+		return message, n > 0, err
+	}
+	var saved []byte
+	if err := s.db.QueryRow(`SELECT body FROM private_messages WHERE sender_id=? AND operation_id=?`, message.Sender, operation).Scan(&saved); err != nil {
+		return protocols.Message{}, false, err
+	}
+	var prior protocols.Message
+	if err := json.Unmarshal(saved, &prior); err != nil {
+		return protocols.Message{}, false, err
+	}
+	message.ID, message.CreatedAt = prior.ID, prior.CreatedAt
+	body, err = json.Marshal(message)
+	if err != nil {
+		return protocols.Message{}, false, err
+	}
+	if !bytes.Equal(body, saved) {
+		return protocols.Message{}, false, protocols.ProtocolError(409, "operation_id already identifies a different private message")
+	}
+	return prior, false, nil
+}
+
+func (s *SQLiteStore) GetPrivateMessages(nodeID string) ([]protocols.Message, error) {
+	rows, err := s.db.Query(`SELECT body FROM private_messages WHERE recipient_id=? ORDER BY seq`, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []protocols.Message{}
+	for rows.Next() {
+		var body string
+		var message protocols.Message
+		if err = rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal([]byte(body), &message); err != nil {
+			return nil, err
+		}
+		result = append(result, message)
+	}
+	return result, rows.Err()
 }
 
 func (s *SQLiteStore) ListMessages(filter protocols.MessageFilter) ([]protocols.Message, error) {

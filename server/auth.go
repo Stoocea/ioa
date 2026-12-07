@@ -48,20 +48,7 @@ func authorizeAccessKey(w http.ResponseWriter, r *http.Request, service *Service
 	if auth == "" {
 		return true
 	}
-	if !strings.HasPrefix(auth, "Bearer ") {
-		writeError(w, http.StatusUnauthorized, "invalid authorization header")
-		return false
-	}
-	token := strings.TrimPrefix(auth, "Bearer ")
-	node, err := service.ResolveToken(token)
-	if err != nil {
-		writeServiceError(w, err)
-		return false
-	}
-	if r.Header.Get("X-Node-ID") == "" {
-		r.Header.Set("X-Node-ID", node.ID)
-	}
-	return true
+	return authorizeToken(w, r, service)
 }
 
 func authorizeToken(w http.ResponseWriter, r *http.Request, service *Service) bool {
@@ -77,8 +64,10 @@ func authorizeToken(w http.ResponseWriter, r *http.Request, service *Service) bo
 		return false
 	}
 
-	if r.Header.Get("X-Node-ID") == "" {
-		r.Header.Set("X-Node-ID", node.ID)
+	if caller := r.Header.Get("X-Node-ID"); caller != "" && caller != node.ID {
+		writeError(w, http.StatusForbidden, "node ID does not match authenticated node")
+		return false
 	}
+	r.Header.Set("X-Node-ID", node.ID)
 	return true
 }

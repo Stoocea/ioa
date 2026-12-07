@@ -20,6 +20,8 @@ type Store interface {
 	GetSpaceNodes(spaceID string) ([]protocols.Node, error)
 
 	AppendMessage(message protocols.Message) error
+	AppendPrivateMessage(message protocols.Message, recipient string) (saved protocols.Message, inserted bool, err error)
+	GetPrivateMessages(nodeID string) ([]protocols.Message, error)
 	GetMessage(spaceID, messageID string) (protocols.Message, bool, error)
 	GetMessagesForNode(spaceID, nodeID, after string, limit int) ([]protocols.Message, error)
 	GetMessageCount(spaceID string) (int, error)

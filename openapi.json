@@ -431,7 +431,7 @@
         },
         "/nodes/{nodeID}/inbox": {
             "get": {
-                "description": "Return messages from all joined spaces that reference the specified node",
+                "description": "Return messages from joined spaces for the authenticated node's own inbox",
                 "produces": [
                     "application/json"
                 ],
@@ -470,6 +470,12 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "Another node's inbox was requested",
+                        "schema": {
+                            "$ref": "#/definitions/protocols.ErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Node not found",
                         "schema": {
@@ -493,7 +499,7 @@
         },
         "/nodes/{nodeID}/sse": {
             "get": {
-                "description": "Open a Server-Sent Events stream for messages addressed to the specified node across all spaces",
+                "description": "Open the authenticated node's own Server-Sent Events stream across all spaces",
                 "produces": [
                     "text/event-stream"
                 ],
@@ -513,6 +519,12 @@
                 "responses": {
                     "200": {
                         "description": "SSE stream of protocols.Message events"
+                    },
+                    "403": {
+                        "description": "Another node's event stream was requested",
+                        "schema": {
+                            "$ref": "#/definitions/protocols.ErrorResponse"
+                        }
                     },
                     "404": {
                         "description": "Node not found",
@@ -1014,6 +1026,14 @@
                 },
                 "space_id": {
                     "type": "string"
+                },
+                "visibility": {
+                    "type": "string",
+                    "enum": [
+                        "public",
+                        "private"
+                    ],
+                    "description": "Private messages are stored in recipient inboxes and excluded from space messages and space SSE."
                 }
             }
         },
@@ -1102,6 +1122,14 @@
                 },
                 "refs": {
                     "$ref": "#/definitions/protocols.Ref"
+                },
+                "visibility": {
+                    "type": "string",
+                    "enum": [
+                        "public",
+                        "private"
+                    ],
+                    "description": "Private messages are stored in recipient inboxes and excluded from space messages and space SSE."
                 }
             }
         },

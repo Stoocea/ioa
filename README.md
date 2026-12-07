@@ -16,6 +16,29 @@
   <a href="README_zh.md">中文</a> | <a href="docs/cli.md">CLI</a> | <a href="docs/extension.md">Extension</a> | <a href="docs/design.md">Design</a>
 </p>
 
+## OMV fork and upgrades
+
+This fork's `main` includes Space activity tracking, the read-only `usage` command, and private messages used by OMV. Obtain these extensions from `https://github.com/Stoocea/ioa.git`; upstream binaries may not contain them.
+
+For an existing clone, check `git remote -v`, then use `git switch main` and `git pull --ff-only origin main`. Preserve and merge local changes rather than resetting them. For a new clone:
+
+```bash
+git clone https://github.com/Stoocea/ioa.git
+cd ioa
+go build -trimpath -o ./bin/ioa ./cmd/ioa
+```
+
+Use Go 1.24 or newer; on Windows, use `./bin/ioa.exe` as the output path. The module path remains `github.com/chainreactors/ioa`, so build within this fork's checkout. Installing `github.com/chainreactors/ioa/cmd/ioa@latest` selects upstream instead.
+
+Pulling source does not update a running binary. For a host deployment, rebuild and set `OMV_IOA_BINARY` to the new binary's absolute path before starting OMV. Container and offline distributions must be rebuilt using this checkout as their IOA source, then upgraded when tasks can be interrupted. Preserve task databases and avoid replacing running executables. OMV builders still pinned to an upstream version need their IOA input updated separately; pulling this checkout does not change what those builders download.
+
+Compatibility changes:
+
+- Startup migrations add `space_usage_intervals`, `space_usage_leases`, and `private_messages` while retaining existing messages. Missing historical activity is not reconstructed. Back up the database before upgrading, using SQLite backup facilities for a live database rather than copying only the main file without its WAL.
+- Private messages use `visibility: "private"`, exactly one `refs.nodes` recipient, and no shared message references. Both nodes must belong to the Space. Delivery is limited to the recipient's inbox/SSE, outside the shared graph. Replaying an identical sender/`operation_id` is idempotent; conflicting content returns 409.
+- A supplied `X-Node-ID` must match the Bearer Token identity. Inbox/SSE access is restricted to the owning node; mismatches return 403. Custom callers must use the corresponding node's credentials.
+- Custom `server.Store` implementations must implement `AppendPrivateMessage` and `GetPrivateMessages`; the built-in SQLite Store already does.
+
 ## Design
 
 IOA is built on one insight: **AI agents understand semantics, so the protocol shouldn't pre-define them.**
@@ -104,6 +127,15 @@ ioa send --space <id> --content '{"text":"hello"}'
 ioa read --space <id> --all
 ioa read --space <id> --listen                       # SSE real-time stream
 ```
+
+### Inspect local Space activity
+
+```bash
+ioa --db ./ioa.db usage <space-id>
+ioa --db ./ioa.db --json usage --at 2026-11-30T12:00:00+08:00 <space-id> <message-id>
+```
+
+The first command totals the union of recorded activity intervals for one Space. Supplying a message starts the window at its creation time. The window ends at the current time unless you supply `--at`. JSON reports the duration in milliseconds as `active_ms`. The command opens the local database read-only and reports unavailable history for older databases without tracking tables.
 
 ## Use with Claude Code
 

@@ -238,12 +238,28 @@ func (s *Service) SendMessage(ctx context.Context, spaceID, callerNodeID string,
 	if body.Content == nil {
 		return protocols.Message{}, protocols.ProtocolError(http.StatusUnprocessableEntity, "content is required")
 	}
+	if body.Visibility != "" && body.Visibility != "public" && body.Visibility != "private" {
+		return protocols.Message{}, protocols.ProtocolError(http.StatusUnprocessableEntity, "visibility must be public or private")
+	}
 	refs := emptyRef()
 	if body.Refs != nil {
 		refs = completeRef(*body.Refs)
 	}
 	if err := s.validateRefs(refs, spaceID); err != nil {
 		return protocols.Message{}, err
+	}
+	private := body.Visibility == "private"
+	if private {
+		if len(refs.Nodes) != 1 || len(refs.Messages) != 0 {
+			return protocols.Message{}, protocols.ProtocolError(http.StatusUnprocessableEntity, "private message requires exactly one recipient and no shared message refs")
+		}
+		nodes, e := s.store.GetSpaceNodes(spaceID)
+		if e != nil {
+			return protocols.Message{}, e
+		}
+		if !containsNode(nodes, sender) || !containsNode(nodes, refs.Nodes[0]) {
+			return protocols.Message{}, protocols.ProtocolError(http.StatusUnprocessableEntity, "sender and recipient must both belong to the space")
+		}
 	}
 
 	if body.ContentSchema != nil {
@@ -262,6 +278,17 @@ func (s *Service) SendMessage(ctx context.Context, spaceID, callerNodeID string,
 		Refs:          refs,
 		Meta:          body.Meta,
 		ContentSchema: body.ContentSchema,
+		Visibility:    string(body.Visibility),
+	}
+	if private {
+		saved, inserted, err := s.store.AppendPrivateMessage(record, refs.Nodes[0])
+		if err != nil {
+			return protocols.Message{}, err
+		}
+		if inserted {
+			s.hub.BroadcastToNode(refs.Nodes[0], saved)
+		}
+		return saved, nil
 	}
 	if err := s.store.AppendMessage(record); err != nil {
 		return protocols.Message{}, err
@@ -272,6 +299,15 @@ func (s *Service) SendMessage(ctx context.Context, spaceID, callerNodeID string,
 		s.hub.BroadcastToNode(nid, message)
 	}
 	return message, nil
+}
+
+func containsNode(nodes []protocols.Node, id string) bool {
+	for _, node := range nodes {
+		if node.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) ReadMessages(ctx context.Context, spaceID, callerNodeID string, opts protocols.ReadOptions) ([]protocols.Message, error) {
